@@ -10,7 +10,7 @@ import hashlib
 # Account permissions: read:Followers, read:Starring, read:Watching
 # Repository permissions: read:Commit statuses, read:Contents, read:Issues, read:Metadata, read:Pull Requests
 # Issues and pull requests permissions not needed at the moment, but may be used in the future
-HEADERS = {'authorization': 'token '+ os.environ['ACCESS_TOKEN']}
+HEADERS = {'authorization': 'token '+ os.environ.get('ACCESS_TOKEN', '')}
 USER_NAME = os.environ.get('USER_NAME', 'iamxtso')
 QUERY_COUNT = {'user_getter': 0, 'follower_getter': 0, 'graph_repos_stars': 0, 'recursive_loc': 0, 'graph_commits': 0, 'loc_query': 0}
 
@@ -316,39 +316,57 @@ def stars_counter(data):
     return total_stars
 
 
+LINE_UNITS = 62  # every right-panel line is exactly this many char-units; CJK counts as 2
+
+
+def units(text):
+    """
+    Char-units of a value as rendered on the monospace card (CJK is double-width).
+    """
+    return sum(2 if '\u4e00' <= ch <= '\u9fff' else 1 for ch in str(text))
+
+
+def set_value(root, element_id, value):
+    """
+    Writes a value into the SVG (numbers get comma separators) and returns the rendered string.
+    """
+    text = f"{value:,}" if isinstance(value, int) else str(value)
+    find_and_replace(root, element_id, text)
+    return text
+
+def fill_dots(root, dots_id, count):
+    """
+    Writes the ' ... ' filler; floors at empty so overgrown values can't break the line.
+    """
+    count = max(0, count)
+    if count == 0:
+        dot_string = ''
+    else:
+        dot_string = ' ' + '.' * count + ' '
+    find_and_replace(root, dots_id, dot_string)
+
+
 def svg_overwrite(filename, age_data, commit_data, star_data, repo_data, contrib_data, follower_data, loc_data):
     """
-    Parse SVG files and update elements with my age, commits, stars, repositories, and lines written
+    Parse SVG files and update dynamic fields; dot counts keep every line at
+    LINE_UNITS units so labels/values stay justified (textLength absorbs font drift).
     """
     tree = etree.parse(filename)
     root = tree.getroot()
-    justify_format(root, 'commit_data', commit_data, 14)
-    justify_format(root, 'star_data', star_data, 4)
-    justify_format(root, 'repo_data', repo_data, 6)
-    justify_format(root, 'contrib_data', contrib_data)
-    justify_format(root, 'follower_data', follower_data, 3)
-    justify_format(root, 'loc_data', loc_data[2], 7)
-    justify_format(root, 'loc_add', loc_data[0])
-    justify_format(root, 'loc_del', loc_data[1], 3)
+    age = set_value(root, 'age_data', age_data)
+    fill_dots(root, 'age_data_dots', LINE_UNITS - 9 - units(age) - 2)
+    repo = set_value(root, 'repo_data', repo_data)
+    contrib = set_value(root, 'contrib_data', contrib_data)
+    stars = set_value(root, 'star_data', star_data)
+    fill_dots(root, 'repo_data_dots', 24 - units(repo) - units(contrib) - units(stars))
+    commits = set_value(root, 'commit_data', commit_data)
+    followers = set_value(root, 'follower_data', follower_data)
+    fill_dots(root, 'commit_data_dots', 33 - units(commits) - units(followers))
+    loc = set_value(root, 'loc_data', loc_data[2])
+    loc_add = set_value(root, 'loc_add', loc_data[0])
+    loc_del = set_value(root, 'loc_del', loc_data[1])
+    fill_dots(root, 'loc_data_dots', 22 - units(loc) - units(loc_add) - units(loc_del))
     tree.write(filename, encoding='utf-8', xml_declaration=True)
-
-
-def justify_format(root, element_id, new_text, length=0):
-    """
-    Updates and formats the text of the element, and modifes the amount of dots in the previous element to justify the new text on the svg
-    """
-    if isinstance(new_text, int):
-        new_text = f"{'{:,}'.format(new_text)}"
-    new_text = str(new_text)
-    find_and_replace(root, element_id, new_text)
-    just_len = max(0, length - len(new_text))
-    if just_len <= 2:
-        dot_map = {0: '', 1: ' ', 2: '. '}
-        dot_string = dot_map[just_len]
-    else:
-        dot_string = ' ' + ('.' * just_len) + ' '
-    find_and_replace(root, f"{element_id}_dots", dot_string)
-
 
 def find_and_replace(root, element_id, new_text):
     """
